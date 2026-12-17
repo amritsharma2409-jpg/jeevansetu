@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // ADMIN: yahan apna admin email hai. firebase-config.js ke ADMIN_EMAILS mein bhi yahi rakho.
+    // Admin account pehle Firebase Console > Authentication > Users > Add user se banao.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email in ['amritsharma2409@gmail.com']
+        && (request.auth.token.email_verified == true
+            || request.auth.token.firebase.sign_in_provider == 'password');
+    }
+
+    // Login/sign up karne wale users: user apna, admin sabka
+    match /users/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // QR profile: sirf random ID pata ho toh get (scan). List sirf owner ya admin.
+    match /profiles/{id} {
+      allow get: if true;
+      allow list: if request.auth != null && (resource.data.owner == request.auth.uid || isAdmin());
+      allow create: if request.auth != null && request.resource.data.owner == request.auth.uid;
+      allow update, delete: if request.auth != null && (resource.data.owner == request.auth.uid || isAdmin());
+    }
+
+    // Blood donors: sirf logged-in users dekh sakte hain
+    match /donors/{id} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.owner == request.auth.uid;
+      allow delete: if request.auth != null && (resource.data.owner == request.auth.uid || isAdmin());
+    }
+
+    function signed() { return request.auth != null && request.auth.token.email_verified == true; }
+    function staff() { return get(/databases/$(db)/documents/staff/$(request.auth.token.email)).data; }
+
+    match /staff/{email} {
+      allow read: if request.auth != null && (request.auth.token.email == email || isAdmin());
+      allow write: if isAdmin();
+    }
+    match /alerts/{id} {
+      allow create: if request.resource.data.st == 'Sent';
+      allow get: if true;
+      allow list: if isAdmin() || (signed() && resource.data.h == staff().get('hosp', ''));
+      allow update: if (isAdmin() || (signed() && resource.data.h == staff().get('hosp', '')))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st']);
+    }
+    match /requests/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['lat','lng','phone','at','st']) && request.resource.data.st == 'Open';
+      allow get: if true;
+      allow list: if isAdmin() || (signed() && staff().get('driver', false) == true);
+      allow update: if (isAdmin() || (signed() && staff().get('driver', false) == true))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st','by']);
+    }
+
+    // Ambulances: live tracking sabko dikhti hai. Admin banata/delete karta hai.
+    // Driver sirf apni ambulance ki location/status/time badal sakta hai.
+    match /ambulances/{id} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (request.auth != null
+            && request.auth.token.email == resource.data.driverEmail
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lat','lng','ts','status']));
+    }
+  }
+}
